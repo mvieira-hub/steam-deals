@@ -19,8 +19,8 @@ export function mensagemOfertas(alertas: Alerta[], resumoAcimaDe: number): Mensa
 }
 
 /**
- * Aviso de evento. `alertas` são as ofertas que valem a pena (🟢/🟡); `emPromocao` é quantos
- * jogos da wishlist têm qualquer desconto — para dar a dimensão da promoção.
+ * Aviso de evento. `alertas` são os jogos da wishlist em promoção; `emPromocao` é a contagem
+ * total em promoção (igual a alertas.length, salvo quando algum é barrado por filtro de desconto/nota).
  */
 export function mensagemEvento(
   evento: EventoSteam,
@@ -34,7 +34,7 @@ export function mensagemEvento(
     case "lembrete":
       return {
         titulo: `⏰ Amanhã começa a ${evento.nome}`,
-        texto: `De ${dataHora(evento.inicio)} até ${dataCurta(evento.fim)}. Eu aviso quando começar, com o que vale a pena da sua wishlist.`,
+        texto: `De ${dataHora(evento.inicio)} até ${dataCurta(evento.fim)}. Eu aviso quando começar, com os jogos da sua wishlist em promoção.`,
         alertas: [],
         formato,
       };
@@ -42,15 +42,17 @@ export function mensagemEvento(
       return {
         titulo: `🎉 Começou a ${evento.nome}`,
         texto:
-          `Vai até ${dataCurta(evento.fim)}. ${emPromocao} jogo(s) da sua wishlist em promoção` +
-          (alertas.length ? `; ${alertas.length} perto ou no menor preço da história:` : ", mas nenhum perto do menor preço da história."),
+          `Vai até ${dataCurta(evento.fim)}. ` +
+          (emPromocao
+            ? `${emPromocao} jogo(s) da sua wishlist em promoção${alertas.length ? ":" : "."}`
+            : "Nenhum jogo da sua wishlist em promoção por enquanto."),
         alertas,
         formato,
       };
     case "ultimo_dia":
       return {
         titulo: `⌛ Último dia da ${evento.nome}`,
-        texto: `Termina ${dataHora(evento.fim)}. Ainda valem a pena:`,
+        texto: `Termina ${dataHora(evento.fim)}. Jogos da sua wishlist ainda em promoção:`,
         alertas,
         formato,
       };

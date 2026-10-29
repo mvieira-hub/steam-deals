@@ -7,13 +7,15 @@ import { brl, mesAno } from "../../lib/format.ts";
 const COR: Partial<Record<Selo, number>> = {
   MENOR_PRECO: 0x2ecc71,
   PERTO_DO_MENOR: 0xf1c40f,
+  FALSA_OFERTA: 0xe74c3c,
   SEM_HISTORICO: 0x95a5a6,
 };
 
 const TITULO_SELO: Partial<Record<Selo, string>> = {
   MENOR_PRECO: "🟢 Menor preço da história na Steam",
   PERTO_DO_MENOR: "🟡 Perto do menor preço da história",
-  SEM_HISTORICO: "⚪ Desconto alto (sem histórico de preço)",
+  FALSA_OFERTA: "🔴 Em promoção, mas já esteve mais barato",
+  SEM_HISTORICO: "⚪ Em promoção (sem histórico de preço)",
 };
 
 export interface DiscordEmbed {
@@ -26,13 +28,13 @@ export interface DiscordEmbed {
   footer: { text: string };
 }
 
-const SELO_ICONE: Partial<Record<Selo, string>> = { MENOR_PRECO: "🟢", PERTO_DO_MENOR: "🟡", SEM_HISTORICO: "⚪" };
+const SELO_ICONE: Partial<Record<Selo, string>> = { MENOR_PRECO: "🟢", PERTO_DO_MENOR: "🟡", FALSA_OFERTA: "🔴", SEM_HISTORICO: "⚪" };
 /** Limite do Discord para a descrição de um embed. */
 const LIMITE_DESCRICAO = 4096;
 
 /** Muitas ofertas num bloco só: uma linha por jogo, melhores primeiro. */
 export function montarLista(alertas: Alerta[]): { description: string; color: number; footer: { text: string } } {
-  const ordem: Selo[] = ["MENOR_PRECO", "PERTO_DO_MENOR", "SEM_HISTORICO"];
+  const ordem: Selo[] = ["MENOR_PRECO", "PERTO_DO_MENOR", "SEM_HISTORICO", "FALSA_OFERTA"];
   const peso = (a: Alerta) => (a.atingiuAlvo ? -1 : ordem.indexOf(a.selo));
   const ordenados = [...alertas].sort((a, b) => peso(a) - peso(b) || b.discountPct - a.discountPct);
 
@@ -52,7 +54,7 @@ export function montarLista(alertas: Alerta[]): { description: string; color: nu
   return {
     description: linhas.join("\n"),
     color: COR.MENOR_PRECO!,
-    footer: { text: "🎯 seu preço-alvo · 🟢 menor preço da história · 🟡 perto dele · ⚪ sem histórico" },
+    footer: { text: "🎯 preço-alvo · 🟢 menor preço da história · 🟡 perto · 🔴 acima (já esteve mais barato) · ⚪ sem histórico" },
   };
 }
 

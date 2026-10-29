@@ -9,18 +9,18 @@ Bot que vigia a **wishlist da Steam** e avisa por **DM no Discord** quando uma p
 ![Sem dependências](https://img.shields.io/badge/depend%C3%AAncias%20de%20runtime-0-brightgreen)
 [![CI](https://github.com/mvieira-hub/steam-deals/actions/workflows/ci.yml/badge.svg)](https://github.com/mvieira-hub/steam-deals/actions/workflows/ci.yml)
 
-> **Por que o "menor preço histórico" importa:** uma promoção de −75% pode ainda estar bem acima do que o jogo já custou. O bot cruza o preço atual com o histórico (via [IsThereAnyDeal](https://isthereanydeal.com)) e separa a oferta de verdade da "falsa oferta".
+> **Toda promoção da sua wishlist vira um aviso** — e o bot te diz de cara se é o **menor preço da história** ou se o jogo **já esteve mais barato**, cruzando o preço atual com o histórico do [IsThereAnyDeal](https://isthereanydeal.com). Você não perde promoção, e sabe quando ela vale mesmo a pena.
 
 ```
-🟢 Red Dead Redemption 2 — R$ 74,97  (-75%)   menor da história: R$ 74,97   ← avisa
-🔴 Starfield            — R$ 149,94 (-40%)   menor da história: R$ 99,00   ← ignora
+🟢 Hollow Knight — R$ 23,99  (-40%)   menor da história: R$ 23,99   ← no menor preço!
+🔴 Starfield     — R$ 149,94 (-40%)   já esteve R$ 99,00           ← em promoção, mas acima do menor
 ```
 
 ---
 
 ## O que ele faz
 
-- 🟢/🟡/🔴 **Classifica cada oferta** pelo menor preço histórico: no menor (🟢), perto dele (🟡) ou longe (🔴, não alerta).
+- 🔔 **Avisa toda promoção** da sua wishlist e a **classifica** pelo menor preço histórico: 🟢 no menor, 🟡 perto, 🔴 acima (já esteve mais barato), ⚪ sem histórico.
 - 🎯 **Preço-alvo por jogo** ("avise se Lies of P ficar abaixo de R$ 100"), mesmo fora da wishlist.
 - 🎉 **Grandes promoções** (Summer, Winter Sale…): lembrete na véspera, resumo no início e aviso no último dia.
 - 💬 **Comandos na DM** do Discord: `/cadastrar`, `/verificar`, `/alvo`, `/descadastrar`.
@@ -137,12 +137,14 @@ Em `jogo` vale o **link da loja**, o **número do app** ou **parte do nome** de 
 
 | Selo | Quando | Alerta? |
 |---|---|---|
-| 🎯 | Preço igual ou abaixo do seu alvo | Sempre (ignora os filtros) |
+| 🎯 | Preço igual ou abaixo do seu alvo | Sim (ignora os filtros) |
 | 🟢 | Em promoção e no menor preço da história (ou abaixo) | Sim |
-| 🟡 | Até `MARGEM_PERTO_PCT` % acima do menor | Sim |
-| ⚪ | Em promoção, sem histórico no ITAD | Só com desconto ≥ `SEM_HISTORICO_MIN_PCT` |
-| 🔴 | Em promoção, mas longe do menor ("falsa oferta") | Não |
+| 🟡 | Em promoção, até `MARGEM_PERTO_PCT` % acima do menor | Sim |
+| 🔴 | Em promoção, acima do menor (já esteve mais barato) | Sim |
+| ⚪ | Em promoção, sem histórico no ITAD | Sim |
 | · | Sem desconto | Não |
+
+O selo é **informação**: qualquer jogo em promoção alerta. Para filtrar ruído, use `DESCONTO_MIN_PCT` (ignora descontos pequenos) e `REVIEW_MIN_PCT` (ignora jogos mal avaliados).
 
 ---
 
@@ -161,11 +163,10 @@ Tudo no `.env`. Linha vazia = valor padrão. Valor inválido derruba o bot na pa
 | `MAX_USUARIOS` | `30` | Máximo de pessoas cadastradas pelo `/cadastrar` |
 | `INTERVALO_HORAS` | `2` | De quanto em quanto tempo verificar (1 a 24) |
 | `RESUMO_ACIMA_DE` | `5` | Acima disso, as ofertas chegam numa lista compacta |
-| `MARGEM_PERTO_PCT` | `10` | Até quantos % acima do menor ainda é 🟡 |
-| `DESCONTO_MIN_PCT` | `0` | Desconto mínimo para alertar (0 = o selo decide) |
+| `MARGEM_PERTO_PCT` | `10` | Até quantos % acima do menor ainda é 🟡 (só muda o selo) |
+| `DESCONTO_MIN_PCT` | `0` | Desconto mínimo para alertar (0 = qualquer promoção) |
 | `REVIEW_MIN_PCT` | `0` | Nota mínima (% positivas); 0 = sem filtro |
-| `REFERENCIA` | `steam` | Menor preço de referência: `steam` ou `qualquer` loja |
-| `SEM_HISTORICO_MIN_PCT` | `50` | Sem histórico no ITAD, só alerta a partir deste desconto |
+| `REFERENCIA` | `steam` | Menor preço de referência para o selo: `steam` ou `qualquer` loja |
 | `MONITOR_URL` | — | URL de "estou vivo" (ex.: Healthchecks.io); vazio = desligado |
 | `CALENDARIO_CAMINHO` | `config/eventos-steam.json` | Calendário de promoções |
 | `ALVOS_CAMINHO` | `config/precos-alvo.json` | Preços-alvo em arquivo |

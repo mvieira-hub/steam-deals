@@ -7,7 +7,6 @@ const PADRAO: Regras = {
   descontoMinPct: 0,
   reviewMinPct: 0,
   referencia: "steam",
-  semHistoricoMinPct: 50,
 };
 
 const oferta = (o: Partial<Oferta>): Oferta => ({
@@ -48,19 +47,25 @@ describe("selo", () => {
 });
 
 describe("alerta", () => {
-  it("alerta 🟢 e 🟡, não alerta 🔴", () => {
-    assert.equal(avaliar(oferta({ finalCents: 10000 }), PADRAO).alertar, true);
-    assert.equal(avaliar(oferta({ finalCents: 10500 }), PADRAO).alertar, true);
-    assert.equal(avaliar(oferta({ finalCents: 20000 }), PADRAO).alertar, false);
+  it("qualquer promoção alerta — 🟢, 🟡 e também 🔴 (acima do menor)", () => {
+    assert.equal(avaliar(oferta({ finalCents: 10000 }), PADRAO).alertar, true); // 🟢
+    assert.equal(avaliar(oferta({ finalCents: 10500 }), PADRAO).alertar, true); // 🟡
+    const falsa = avaliar(oferta({ finalCents: 20000 }), PADRAO); // 🔴
+    assert.equal(falsa.selo, "FALSA_OFERTA");
+    assert.equal(falsa.alertar, true);
   });
 
-  it("sem histórico só alerta a partir do desconto mínimo configurado", () => {
+  it("sem desconto não alerta, mesmo sendo o menor preço", () => {
+    assert.equal(avaliar(oferta({ discountPct: 0 }), PADRAO).alertar, false);
+  });
+
+  it("sem histórico no ITAD também alerta em qualquer promoção", () => {
     const sem = { steamLowCents: null };
-    assert.equal(avaliar(oferta({ ...sem, discountPct: 49 }), PADRAO).alertar, false);
-    assert.equal(avaliar(oferta({ ...sem, discountPct: 50 }), PADRAO).alertar, true);
+    assert.equal(avaliar(oferta({ ...sem, discountPct: 10 }), PADRAO).selo, "SEM_HISTORICO");
+    assert.equal(avaliar(oferta({ ...sem, discountPct: 10 }), PADRAO).alertar, true);
   });
 
-  it("desconto mínimo barra 🟢 com desconto pequeno e diz o motivo", () => {
+  it("desconto mínimo barra desconto pequeno e diz o motivo", () => {
     const r = avaliar(oferta({ discountPct: 10 }), { ...PADRAO, descontoMinPct: 20 });
     assert.equal(r.alertar, false);
     assert.equal(r.barradoPor, "desconto 10% < 20%");

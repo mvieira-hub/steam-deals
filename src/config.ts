@@ -42,6 +42,5 @@ export const config = {
     descontoMinPct: inteiro("DESCONTO_MIN_PCT", 0, 0, 99),
     reviewMinPct: inteiro("REVIEW_MIN_PCT", 0, 0, 100),
     referencia: opcao("REFERENCIA", "steam", ["steam", "qualquer"] as const),
-    semHistoricoMinPct: inteiro("SEM_HISTORICO_MIN_PCT", 50, 0, 100),
   } satisfies Regras,
 };

@@ -33,8 +33,8 @@ async function appidsParaTestar(): Promise<number[]> {
 async function main() {
   const r = config.regras;
   console.log(
-    `Regras: 🟡 até +${r.margemPertoPct}% · desconto mín. ${r.descontoMinPct}% · nota mín. ${r.reviewMinPct || "—"}% · ` +
-      `referência ${r.referencia} · sem histórico só com -${r.semHistoricoMinPct}%+\n`,
+    `Regras: alerta qualquer promoção · desconto mín. ${r.descontoMinPct}% · nota mín. ${r.reviewMinPct || "—"}% · ` +
+      `🟡 até +${r.margemPertoPct}% do menor · referência ${r.referencia}\n`,
   );
 
   const alvos = carregarAlvos(config.alvosCaminho);

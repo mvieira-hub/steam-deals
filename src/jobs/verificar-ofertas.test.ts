@@ -64,7 +64,7 @@ function cenario(db: Db) {
       },
     }),
     country: "BR",
-    regras: { margemPertoPct: 10, descontoMinPct: 0, reviewMinPct: 0, referencia: "steam", semHistoricoMinPct: 50 },
+    regras: { margemPertoPct: 10, descontoMinPct: 0, reviewMinPct: 0, referencia: "steam" },
     get eventos() {
       return estado.eventos;
     },

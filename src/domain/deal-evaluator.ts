@@ -5,23 +5,21 @@ export type Selo = "MENOR_PRECO" | "PERTO_DO_MENOR" | "FALSA_OFERTA" | "SEM_HIST
 export const SELO_LABEL: Record<Selo, string> = {
   MENOR_PRECO: "🟢 menor preço",
   PERTO_DO_MENOR: "🟡 perto do menor",
-  FALSA_OFERTA: "🔴 longe do menor",
+  FALSA_OFERTA: "🔴 acima do menor",
   SEM_HISTORICO: "⚪ sem histórico",
   SEM_DESCONTO: "· sem desconto",
   INDISPONIVEL: "· indisponível",
 };
 
 export interface Regras {
-  /** Até quantos % acima do menor histórico ainda é 🟡. */
+  /** Até quantos % acima do menor histórico ainda é 🟡 (resto vira 🔴). Só afeta o selo, não o alerta. */
   margemPertoPct: number;
-  /** Desconto mínimo para alertar, mesmo com selo 🟢/🟡. 0 = o selo decide sozinho. */
+  /** Desconto mínimo para alertar. 0 = qualquer promoção alerta. */
   descontoMinPct: number;
   /** Nota mínima de reviews (% positivas). 0 = sem filtro. Jogo sem análises sempre passa. */
   reviewMinPct: number;
-  /** Menor preço de referência: só o da Steam ou o de qualquer loja (mais rigoroso). */
+  /** Menor preço de referência (para o selo): só o da Steam ou o de qualquer loja. */
   referencia: "steam" | "qualquer";
-  /** Jogo sem histórico no ITAD só alerta com desconto a partir deste valor. */
-  semHistoricoMinPct: number;
 }
 
 export interface Oferta {
@@ -51,11 +49,9 @@ export function avaliar(o: Oferta, r: Regras): Avaliacao {
     return { selo, alertar: true, atingiuAlvo: true };
   }
 
-  const candidato =
-    selo === "MENOR_PRECO" ||
-    selo === "PERTO_DO_MENOR" ||
-    (selo === "SEM_HISTORICO" && o.discountPct >= r.semHistoricoMinPct);
-  if (!candidato) return { selo, alertar: false };
+  // Qualquer jogo em promoção alerta; o selo (🟢/🟡/🔴/⚪) é só a informação de como está
+  // em relação ao menor preço da história.
+  if (o.finalCents === null || o.discountPct === 0) return { selo, alertar: false };
 
   if (o.discountPct < r.descontoMinPct) {
     return { selo, alertar: false, barradoPor: `desconto ${o.discountPct}% < ${r.descontoMinPct}%` };
