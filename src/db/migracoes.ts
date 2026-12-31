@@ -97,4 +97,9 @@ export const MIGRACOES: string[] = [
     criado_em  TEXT NOT NULL
   );
   `,
+
+  /* 5 */ `
+  -- Lista pública do DekuDeals (jogos Nintendo) de cada pessoa, definida com /nintendo. Opcional.
+  ALTER TABLE usuarios ADD COLUMN deku_wishlist_id TEXT;
+  `,
 ];

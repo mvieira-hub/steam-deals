@@ -9,6 +9,7 @@ import type { ResumoUsuario } from "../jobs/verificar-ofertas.ts";
 import { linhaDoUsuario } from "../jobs/verificar-ofertas.ts";
 import { brl } from "../lib/format.ts";
 import { mensagemDeErro, type Log } from "../lib/log.ts";
+import { extrairIdDeku, ListaDekuInvalidaError } from "../providers/nintendo/dekudeals-client.ts";
 import { WishlistPrivadaError, type PerfilSteam } from "../providers/steam/steam-client.ts";
 import type { Rest } from "./rest.ts";
 
@@ -57,6 +58,27 @@ export const DEFINICOES = [
       { type: OPCAO.SUBCOMANDO, name: "listar", description: "Mostra seus preços-alvo" },
     ],
   },
+  {
+    name: "nintendo",
+    description: "Avisa promoções do eShop pela sua lista de desejos pública no DekuDeals",
+    ...SO_NA_DM,
+    options: [
+      {
+        type: OPCAO.SUBCOMANDO,
+        name: "definir",
+        description: "Usa sua lista pública do DekuDeals para avisar promoções da Nintendo",
+        options: [
+          {
+            type: OPCAO.TEXTO,
+            name: "lista",
+            description: "Link da sua wishlist pública no DekuDeals (dekudeals.com/wishlist/...)",
+            required: true,
+          },
+        ],
+      },
+      { type: OPCAO.SUBCOMANDO, name: "remover", description: "Para de acompanhar sua lista da Nintendo" },
+    ],
+  },
   { name: "usuarios", description: "(Dono do bot) Lista quem está cadastrado", ...SO_NA_DM },
 ];
 
@@ -86,6 +108,12 @@ export interface ContextoComandos {
   };
   buscarPorNome(texto: string): { appid: number; nome: string }[];
   buscarPreco(appid: number): Promise<{ nome: string; finalCents: number | null } | null>;
+  nintendo: {
+    salvar(discordId: string, dekuId: string): void;
+    limpar(discordId: string): void;
+    /** Conta os jogos da lista pública do DekuDeals; lança ListaDekuInvalidaError se o link não servir. */
+    contar(dekuId: string): Promise<number>;
+  };
   log: Log;
 }
 
@@ -164,6 +192,11 @@ async function executar(data: NonNullable<Interacao["data"]>, autor: string, ctx
     if (sub?.name === "remover") return remover(destino, ehDono, String(opcao("jogo") ?? ""), ctx);
     if (sub?.name === "listar") return listar(destino, ehDono, ctx);
   }
+  if (data.name === "nintendo") {
+    const sub = data.options?.[0];
+    if (sub?.name === "definir") return nintendoDefinir(autor, String(valor("lista", sub.options) ?? ""), ctx);
+    if (sub?.name === "remover") return nintendoRemover(autor, ctx);
+  }
   return "Comando desconhecido.";
 }
 
@@ -184,7 +217,7 @@ async function cadastrar(autor: string, texto: string, ctx: ContextoComandos): P
     throw err;
   }
 
-  ctx.usuarios.salvar({ discordId: autor, steamId: perfil.steamId, nomeSteam: perfil.nome });
+  ctx.usuarios.salvar({ discordId: autor, steamId: perfil.steamId, nomeSteam: perfil.nome, dekuWishlistId: null });
   const acao = jaCadastrado ? "Cadastro atualizado" : "Cadastro feito";
   return (
     `✅ ${acao}: perfil **${perfil.nome}**, com **${jogos} jogo(s)** na wishlist.\n` +
@@ -192,6 +225,7 @@ async function cadastrar(autor: string, texto: string, ctx: ContextoComandos): P
     "e também nas grandes promoções da Steam. A verificação é automática, a cada 2 horas.\n" +
     "• **/verificar**: verifica agora\n" +
     "• **/alvo definir**: aviso quando um jogo chegar no preço que você quer\n" +
+    "• **/nintendo definir**: acompanha sua lista de desejos da Nintendo (DekuDeals)\n" +
     "• **/descadastrar**: para tudo e apaga seus dados\n" +
     "-# Guardo só seu ID do Discord, seu perfil da Steam e seus preços-alvo."
   );
@@ -252,6 +286,36 @@ function remover(destino: string, ehDono: boolean, texto: string, ctx: ContextoC
     return "Esse alvo está no arquivo config/precos-alvo.json: remova por lá.";
   }
   return "Esse jogo não tem preço-alvo.";
+}
+
+// ---------- Nintendo (DekuDeals) ----------
+
+async function nintendoDefinir(autor: string, texto: string, ctx: ContextoComandos): Promise<string> {
+  const id = extrairIdDeku(texto);
+  if (!id) {
+    return "Não reconheci o link. Mande o link da sua **lista de desejos pública** no DekuDeals, ex.: `https://dekudeals.com/wishlist/xxxx`.";
+  }
+  let jogos: number;
+  try {
+    jogos = await ctx.nintendo.contar(id);
+  } catch (err) {
+    if (err instanceof ListaDekuInvalidaError) {
+      return `${err.message} No DekuDeals, abra sua wishlist, clique em **Share** e deixe-a pública; depois mande o link aqui.`;
+    }
+    throw err;
+  }
+  ctx.nintendo.salvar(autor, id);
+  return (
+    `✅ Lista da Nintendo salva: **${jogos} jogo(s)** no DekuDeals.\n` +
+    "Vou te avisar aqui quando algum deles entrar em promoção no eShop. A verificação é automática, junto com a da Steam.\n" +
+    "• **/nintendo remover**: para de acompanhar sua lista da Nintendo\n" +
+    "-# Uso só a sua lista pública do DekuDeals; não acesso sua conta Nintendo."
+  );
+}
+
+function nintendoRemover(autor: string, ctx: ContextoComandos): string {
+  ctx.nintendo.limpar(autor);
+  return "Pronto: não vou mais acompanhar sua lista da Nintendo. Seus alertas da Steam seguem normais.";
 }
 
 function listar(destino: string, ehDono: boolean, ctx: ContextoComandos): string {

@@ -22,6 +22,8 @@ function opcao<T extends string>(nome: string, padrao: T, validas: readonly T[])
 
 export const config = {
   steamId: process.env.STEAM_ID ?? "76561198059563647",
+  /** Lista pública do DekuDeals do dono (jogos Nintendo). Vazio = dono define com /nintendo. */
+  dekuWishlistId: process.env.DEKU_WISHLIST_ID ?? "",
   country: process.env.COUNTRY ?? "BR",
   itadApiKey: process.env.ITAD_API_KEY ?? "",
   discordBotToken: process.env.DISCORD_BOT_TOKEN ?? "",

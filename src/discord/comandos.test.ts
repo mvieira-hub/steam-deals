@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import type { AlvoSalvo, Usuario } from "../db/repositorio.ts";
 import type { ResumoUsuario } from "../jobs/verificar-ofertas.ts";
 import { logMudo } from "../lib/log.ts";
+import { ListaDekuInvalidaError } from "../providers/nintendo/dekudeals-client.ts";
 import { WishlistPrivadaError } from "../providers/steam/steam-client.ts";
 import { tratarInteracao, type ContextoComandos } from "./comandos.ts";
 import type { Rest } from "./rest.ts";
@@ -13,13 +14,15 @@ const RDR2 = { appid: 1174180, nome: "Red Dead Redemption 2" };
 
 function cenario() {
   const chamadas: { metodo: string; caminho: string; corpo: any }[] = [];
-  const usuarios = new Map<string, Usuario>([[DONO, { discordId: DONO, steamId: "7656100000000000", nomeSteam: "Dono" }]]);
+  const usuarios = new Map<string, Usuario>([[DONO, { discordId: DONO, steamId: "7656100000000000", nomeSteam: "Dono", dekuWishlistId: null }]]);
   const alvos = new Map<string, AlvoSalvo[]>();
   const estado = {
     arquivo: new Map<number, number>(),
     jogos: [RDR2, { appid: 990080, nome: "Hogwarts Legacy" }, { appid: 1, nome: "Red Dead Online" }],
     precoHoje: 7497 as number | null,
     wishlistPrivada: false,
+    dekuJogos: 5 as number,
+    dekuInvalida: false,
     limite: 30,
     resumos: new Map<string, ResumoUsuario>([
       [DONO, { jogos: 21, alertasNovos: 1, enviados: 1, evento: null, alvos: 0 }],
@@ -81,6 +84,20 @@ function cenario() {
       const jogo = estado.jogos.find((j) => j.appid === appid);
       return jogo ? { nome: jogo.nome, finalCents: estado.precoHoje } : null;
     },
+    nintendo: {
+      salvar: (id, dekuId) => {
+        const u = usuarios.get(id);
+        if (u) usuarios.set(id, { ...u, dekuWishlistId: dekuId });
+      },
+      limpar: (id) => {
+        const u = usuarios.get(id);
+        if (u) usuarios.set(id, { ...u, dekuWishlistId: null });
+      },
+      contar: async () => {
+        if (estado.dekuInvalida) throw new ListaDekuInvalidaError("Lista do DekuDeals não encontrada (ela está pública?).");
+        return estado.dekuJogos;
+      },
+    },
     log: logMudo,
   };
   /** Texto final mostrado ao usuário (a edição da resposta adiada). */
@@ -141,7 +158,7 @@ describe("cadastro", () => {
 
   it("/descadastrar apaga a pessoa", async () => {
     const { ctx, usuarios, resposta } = cenario();
-    usuarios.set(AMIGO, { discordId: AMIGO, steamId: "1", nomeSteam: "Amigo" });
+    usuarios.set(AMIGO, { discordId: AMIGO, steamId: "1", nomeSteam: "Amigo", dekuWishlistId: null });
     await tratarInteracao(comando("descadastrar", undefined, AMIGO), ctx);
     assert.equal(usuarios.has(AMIGO), false);
     assert.match(resposta(), /dados foram apagados/);
@@ -149,7 +166,7 @@ describe("cadastro", () => {
 
   it("/usuarios só para o dono", async () => {
     const { ctx, usuarios, resposta } = cenario();
-    usuarios.set(AMIGO, { discordId: AMIGO, steamId: "1", nomeSteam: "Amigo" });
+    usuarios.set(AMIGO, { discordId: AMIGO, steamId: "1", nomeSteam: "Amigo", dekuWishlistId: null });
     await tratarInteracao(comando("usuarios", undefined, AMIGO), ctx);
     assert.match(resposta(), /só para o dono/);
     await tratarInteracao(comando("usuarios"), ctx);
@@ -160,7 +177,7 @@ describe("cadastro", () => {
 describe("comandos por usuário", () => {
   it("/verificar responde 'pensando' e depois o resumo de quem pediu", async () => {
     const { ctx, chamadas, usuarios, resposta } = cenario();
-    usuarios.set(AMIGO, { discordId: AMIGO, steamId: "1", nomeSteam: "Amigo" });
+    usuarios.set(AMIGO, { discordId: AMIGO, steamId: "1", nomeSteam: "Amigo", dekuWishlistId: null });
     await tratarInteracao(comando("verificar", undefined, AMIGO), ctx);
     assert.deepEqual(chamadas[0]!.corpo, { type: 5 });
     assert.equal(chamadas[0]!.caminho, "/interactions/i1/tok/callback");
@@ -179,7 +196,7 @@ describe("comandos por usuário", () => {
 
   it("/alvo definir salva no destino de quem pediu", async () => {
     const { ctx, alvos, usuarios, resposta } = cenario();
-    usuarios.set(AMIGO, { discordId: AMIGO, steamId: "1", nomeSteam: "Amigo" });
+    usuarios.set(AMIGO, { discordId: AMIGO, steamId: "1", nomeSteam: "Amigo", dekuWishlistId: null });
     await tratarInteracao(alvo("definir", { jogo: "https://store.steampowered.com/app/1174180/x/", valor: 50 }, AMIGO), ctx);
     assert.deepEqual(alvos.get(`discord:${AMIGO}`), [{ appid: 1174180, nome: "Red Dead Redemption 2", alvoCents: 5000 }]);
     assert.equal(alvos.get(`discord:${DONO}`), undefined);
@@ -196,7 +213,7 @@ describe("comandos por usuário", () => {
 
   it("alvos do arquivo aparecem só para o dono", async () => {
     const { ctx, estado, usuarios, resposta } = cenario();
-    usuarios.set(AMIGO, { discordId: AMIGO, steamId: "1", nomeSteam: "Amigo" });
+    usuarios.set(AMIGO, { discordId: AMIGO, steamId: "1", nomeSteam: "Amigo", dekuWishlistId: null });
     estado.arquivo.set(990080, 2000);
     await tratarInteracao(alvo("listar", {}, AMIGO), ctx);
     assert.match(resposta(), /ainda não tem preços-alvo/);
@@ -211,5 +228,40 @@ describe("comandos por usuário", () => {
     assert.match(resposta(), /Alvo removido: \*\*Red Dead Redemption 2\*\*/);
     await tratarInteracao(alvo("remover", { jogo: "123" }), ctx);
     assert.match(resposta(), /não tem preço-alvo/);
+  });
+});
+
+const nintendo = (sub: string, o: Record<string, string | number> = {}, autor = DONO) =>
+  comando("nintendo", [{ type: 1, name: sub, options: opcoes(o) }], autor);
+
+describe("/nintendo", () => {
+  it("definir com link válido salva a lista e confirma a contagem", async () => {
+    const { ctx, usuarios, resposta } = cenario();
+    await tratarInteracao(nintendo("definir", { lista: "https://dekudeals.com/wishlist/nqqfg3gsng" }), ctx);
+    assert.equal(usuarios.get(DONO)!.dekuWishlistId, "nqqfg3gsng");
+    assert.match(resposta(), /Lista da Nintendo salva: \*\*5 jogo\(s\)\*\*/);
+  });
+
+  it("definir com link inválido não salva e explica", async () => {
+    const { ctx, usuarios, resposta } = cenario();
+    await tratarInteracao(nintendo("definir", { lista: "isso não é link" }), ctx);
+    assert.equal(usuarios.get(DONO)!.dekuWishlistId, null);
+    assert.match(resposta(), /Não reconheci o link/);
+  });
+
+  it("definir com lista privada orienta a deixar pública", async () => {
+    const { ctx, estado, usuarios, resposta } = cenario();
+    estado.dekuInvalida = true;
+    await tratarInteracao(nintendo("definir", { lista: "dekudeals.com/wishlist/abc123" }), ctx);
+    assert.equal(usuarios.get(DONO)!.dekuWishlistId, null, "não salva lista que não deu para ler");
+    assert.match(resposta(), /pública/);
+  });
+
+  it("remover limpa a lista", async () => {
+    const { ctx, usuarios, resposta } = cenario();
+    usuarios.set(DONO, { discordId: DONO, steamId: "7656100000000000", nomeSteam: "Dono", dekuWishlistId: "nqqfg3gsng" });
+    await tratarInteracao(nintendo("remover"), ctx);
+    assert.equal(usuarios.get(DONO)!.dekuWishlistId, null);
+    assert.match(resposta(), /não vou mais acompanhar sua lista da Nintendo/);
   });
 });

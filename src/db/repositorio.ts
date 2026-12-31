@@ -1,6 +1,6 @@
 // Todo acesso ao banco passa por aqui: o resto do código não escreve SQL.
 
-import { chaveAlerta, type Alerta } from "../domain/alerta.ts";
+import { chaveAlerta, type AlertaNintendo, type AlertaQualquer } from "../domain/alerta.ts";
 import type { HistoricalLow } from "../providers/itad/itad-client.ts";
 import type { StorePrice, WishlistItem } from "../providers/steam/steam-client.ts";
 import { transacao, type Db } from "./database.ts";
@@ -93,7 +93,7 @@ export function lerMenores(db: Db, appids: number[]): Map<number, HistoricalLow>
 // ---------- fila de notificações ----------
 
 /** Põe o alerta na fila. Devolve false se essa mesma oferta já foi enfileirada antes para esse destino. */
-export function enfileirar(db: Db, destino: string, alerta: Alerta, agora: Date): boolean {
+export function enfileirar(db: Db, destino: string, alerta: AlertaQualquer, agora: Date): boolean {
   const r = db
     .prepare("INSERT OR IGNORE INTO notificacoes (destino, chave, payload, criado_em) VALUES (?, ?, ?, ?)")
     .run(destino, chaveAlerta(alerta), JSON.stringify(alerta), agora.toISOString());
@@ -102,7 +102,7 @@ export function enfileirar(db: Db, destino: string, alerta: Alerta, agora: Date)
 
 export interface Pendente {
   id: number;
-  alerta: Alerta;
+  alerta: AlertaQualquer;
 }
 
 export function pendentes(db: Db, destino: string): Pendente[] {
@@ -128,9 +128,11 @@ export function marcarFalha(db: Db, ids: number[], erro: string, maxTentativas: 
   transacao(db, () => ids.forEach((id) => stmt.run(erro, maxTentativas, id)));
 }
 
-function lerAlerta(payload: string): Alerta {
-  const a = JSON.parse(payload) as Alerta & { terminaEm: string | null; steamLowEm: string | null };
-  return { ...a, terminaEm: data(a.terminaEm), steamLowEm: data(a.steamLowEm) };
+function lerAlerta(payload: string): AlertaQualquer {
+  const a = JSON.parse(payload) as Record<string, unknown>;
+  if (a.plataforma === "nintendo") return a as unknown as AlertaNintendo;
+  const s = a as { terminaEm: string | null; steamLowEm: string | null };
+  return { ...(a as object), plataforma: "steam", terminaEm: data(s.terminaEm), steamLowEm: data(s.steamLowEm) } as AlertaQualquer;
 }
 
 // ---------- eventos ----------
@@ -196,35 +198,49 @@ export interface Usuario {
   discordId: string;
   steamId: string;
   nomeSteam: string | null;
+  /** Id da lista pública do DekuDeals (jogos Nintendo), quando a pessoa cadastrou uma. */
+  dekuWishlistId: string | null;
 }
+
+const lerUsuario = (r: {
+  discord_id: string;
+  steam_id: string;
+  nome_steam: string | null;
+  deku_wishlist_id: string | null;
+}): Usuario => ({ discordId: r.discord_id, steamId: r.steam_id, nomeSteam: r.nome_steam, dekuWishlistId: r.deku_wishlist_id });
 
 export const destinoDe = (discordId: string) => `discord:${discordId}`;
 
 export function salvarUsuario(db: Db, u: Usuario, agora: Date): void {
+  // deku_wishlist_id não entra no UPDATE: /cadastrar não mexe na lista da Nintendo já configurada.
   db.prepare(`
-    INSERT INTO usuarios (discord_id, steam_id, nome_steam, criado_em) VALUES (?, ?, ?, ?)
+    INSERT INTO usuarios (discord_id, steam_id, nome_steam, deku_wishlist_id, criado_em) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (discord_id) DO UPDATE SET steam_id = excluded.steam_id, nome_steam = excluded.nome_steam`).run(
     u.discordId,
     u.steamId,
     u.nomeSteam,
+    u.dekuWishlistId,
     agora.toISOString(),
   );
 }
 
+/** Define (ou limpa, com null) a lista do DekuDeals de quem já está cadastrado. */
+export function definirDekuWishlist(db: Db, discordId: string, dekuId: string | null): void {
+  db.prepare("UPDATE usuarios SET deku_wishlist_id = ? WHERE discord_id = ?").run(dekuId, discordId);
+}
+
 export function buscarUsuario(db: Db, discordId: string): Usuario | null {
-  const r = db.prepare("SELECT discord_id, steam_id, nome_steam FROM usuarios WHERE discord_id = ?").get(discordId) as
-    | { discord_id: string; steam_id: string; nome_steam: string | null }
-    | undefined;
-  return r ? { discordId: r.discord_id, steamId: r.steam_id, nomeSteam: r.nome_steam } : null;
+  const r = db
+    .prepare("SELECT discord_id, steam_id, nome_steam, deku_wishlist_id FROM usuarios WHERE discord_id = ?")
+    .get(discordId) as Parameters<typeof lerUsuario>[0] | undefined;
+  return r ? lerUsuario(r) : null;
 }
 
 export function listarUsuarios(db: Db): Usuario[] {
-  const linhas = db.prepare("SELECT discord_id, steam_id, nome_steam FROM usuarios ORDER BY criado_em").all() as {
-    discord_id: string;
-    steam_id: string;
-    nome_steam: string | null;
-  }[];
-  return linhas.map((r) => ({ discordId: r.discord_id, steamId: r.steam_id, nomeSteam: r.nome_steam }));
+  const linhas = db
+    .prepare("SELECT discord_id, steam_id, nome_steam, deku_wishlist_id FROM usuarios ORDER BY criado_em")
+    .all() as Parameters<typeof lerUsuario>[0][];
+  return linhas.map(lerUsuario);
 }
 
 /** Apaga o usuário e tudo que é dele: alvos, alertas, avisos de evento e a wishlist (se ninguém mais usa o perfil). */

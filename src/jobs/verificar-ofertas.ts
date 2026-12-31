@@ -5,13 +5,14 @@
 
 import type { Db } from "../db/database.ts";
 import * as repo from "../db/repositorio.ts";
-import type { Usuario } from "../db/repositorio.ts";
-import type { Alerta, Notifier } from "../domain/alerta.ts";
+import type { Pendente, Usuario } from "../db/repositorio.ts";
+import type { Alerta, AlertaNintendo, Notifier } from "../domain/alerta.ts";
 import type { Regras } from "../domain/deal-evaluator.ts";
 import { eventoDaVez, type EventoSteam } from "../domain/evento.ts";
-import { mensagemEvento, mensagemOfertas } from "../domain/mensagens.ts";
+import { mensagemEvento, mensagemNintendo, mensagemOfertas } from "../domain/mensagens.ts";
 import { mensagemDeErro, type Log } from "../lib/log.ts";
-import type { HistoricalLow } from "../providers/itad/itad-client.ts";
+import type { HistoricalLow, MelhorLoja } from "../providers/itad/itad-client.ts";
+import type { NintendoJogo } from "../providers/nintendo/dekudeals-client.ts";
 import type { StorePrice, WishlistItem } from "../providers/steam/steam-client.ts";
 import { montarOfertas } from "./ofertas.ts";
 
@@ -24,8 +25,13 @@ export interface Dependencias {
     getWishlist(steamId: string): Promise<WishlistItem[]>;
     getStorePrices(appids: number[], country: string): Promise<StorePrice[]>;
   };
-  /** null quando não há chave do ITAD: o bot funciona, mas sem menor preço histórico. */
-  itad: { getLows(appids: number[]): Promise<Map<number, HistoricalLow>> } | null;
+  /** null quando não há chave do ITAD: o bot funciona, mas sem menor preço histórico nem comparação de loja. */
+  itad: {
+    getLows(appids: number[]): Promise<Map<number, HistoricalLow>>;
+    getMelhoresPrecos(appids: number[]): Promise<Map<number, MelhorLoja>>;
+  } | null;
+  /** Jogos Nintendo pela lista pública do DekuDeals. null/ausente = recurso desligado. */
+  nintendo?: { getWishlist(dekuId: string): Promise<NintendoJogo[]> } | null;
   /** Quem recebe alertas neste ciclo. */
   usuarios: () => Usuario[];
   /** O canal de cada pessoa (hoje: DM no Discord). */
@@ -103,20 +109,22 @@ export async function verificarOfertas(d: Dependencias): Promise<Resumo> {
   const precos = todos.length ? await d.steam.getStorePrices(todos, d.country) : [];
   const precosMudaram = repo.registrarPrecos(d.db, precos, agora);
   const { menores, itad } = await buscarMenores(d, todos, agora);
+  const melhores = await buscarMelhores(d, todos);
   const precoPorApp = new Map(precos.map((p) => [p.appid, p]));
 
   // 3. Alertas e envio, pessoa por pessoa.
   const porUsuario = new Map<string, ResumoUsuario>();
   for (const p of pessoas) {
     const meusPrecos = [...p.appids].flatMap((a) => (precoPorApp.has(a) ? [precoPorApp.get(a)!] : []));
-    const ofertas = montarOfertas(meusPrecos, menores, d.regras, p.alvos);
+    const ofertas = montarOfertas(meusPrecos, menores, d.regras, p.alvos, melhores);
     let alertasNovos = 0;
     for (const { alerta } of ofertas) {
       if (alerta && repo.enfileirar(d.db, p.destino, alerta, agora)) alertasNovos++;
     }
+    alertasNovos += await enfileirarNintendo(d, p, agora);
     const contexto = {
       alertasAtuais: ofertas.flatMap((o) => (o.alerta ? [o.alerta] : [])),
-      emPromocao: meusPrecos.filter((x) => x.discountPct > 0).length,
+      emPromocao: ofertas.filter((o) => (o.loja?.cut ?? 0) > 0).length,
     };
     const { enviados, evento } = await despachar(d, p, agora, contexto);
     porUsuario.set(p.usuario.discordId, {
@@ -156,6 +164,45 @@ async function buscarMenores(d: Dependencias, appids: number[], agora: Date) {
   }
 }
 
+/** Loja mais barata (chave Steam) por jogo. É preço do momento: falha só desliga a comparação, sem cache. */
+async function buscarMelhores(d: Dependencias, appids: number[]): Promise<Map<number, MelhorLoja>> {
+  if (!d.itad || appids.length === 0) return new Map();
+  try {
+    return await d.itad.getMelhoresPrecos(appids);
+  } catch (err) {
+    d.log.warn(`Comparação de lojas indisponível neste ciclo: ${mensagemDeErro(err)}`);
+    return new Map();
+  }
+}
+
+/** Jogos Nintendo em promoção na lista do DekuDeals da pessoa vão para a fila. Falha de leitura é best-effort. */
+async function enfileirarNintendo(d: Dependencias, p: Pessoa, agora: Date): Promise<number> {
+  const dekuId = p.usuario.dekuWishlistId;
+  if (!d.nintendo || !dekuId) return 0;
+  let jogos: NintendoJogo[];
+  try {
+    jogos = await d.nintendo.getWishlist(dekuId);
+  } catch (err) {
+    d.log.warn(`Lista Nintendo de ${p.usuario.nomeSteam ?? p.destino} não lida: ${mensagemDeErro(err)}`);
+    return 0;
+  }
+  let novos = 0;
+  for (const j of jogos) {
+    if (j.discountPct <= 0) continue;
+    const alerta: AlertaNintendo = {
+      plataforma: "nintendo",
+      slug: j.slug,
+      nome: j.nome,
+      url: j.url,
+      finalCents: j.finalCents,
+      originalCents: j.originalCents,
+      discountPct: j.discountPct,
+    };
+    if (repo.enfileirar(d.db, p.destino, alerta, agora)) novos++;
+  }
+  return novos;
+}
+
 /**
  * Envia para uma pessoa o aviso de evento devido (se houver) e as ofertas pendentes dela,
  * incluindo as que falharam antes. No início de um evento, as ofertas novas vão dentro do aviso.
@@ -167,7 +214,10 @@ async function despachar(
   ctx: { alertasAtuais: Alerta[]; emPromocao: number },
 ): Promise<{ enviados: number; evento: string | null }> {
   const notifier = d.notifierPara(p.usuario);
-  let fila = repo.pendentes(d.db, p.destino);
+  const todas = repo.pendentes(d.db, p.destino);
+  // Steam e Nintendo têm cards e ordenação diferentes: vão em mensagens separadas.
+  let fila = todas.filter(ehSteam);
+  const filaNintendo = todas.filter(ehNintendo);
   let enviados = 0;
   let evento: string | null = null;
 
@@ -209,8 +259,23 @@ async function despachar(
       d.log.error(`Falha ao enviar ${ids.length} alerta(s) para ${p.destino}; nova tentativa no próximo ciclo: ${mensagemDeErro(err)}`);
     }
   }
+
+  if (filaNintendo.length > 0) {
+    const ids = filaNintendo.map((x) => x.id);
+    try {
+      await notifier.enviar(mensagemNintendo(filaNintendo.map((x) => x.alerta), d.resumoAcimaDe));
+      repo.marcarEnviadas(d.db, ids, agora);
+      enviados += ids.length;
+    } catch (err) {
+      repo.marcarFalha(d.db, ids, mensagemDeErro(err), MAX_TENTATIVAS);
+      d.log.error(`Falha ao enviar ${ids.length} oferta(s) Nintendo para ${p.destino}: ${mensagemDeErro(err)}`);
+    }
+  }
   return { enviados, evento };
 }
+
+const ehNintendo = (x: Pendente): x is Pendente & { alerta: AlertaNintendo } => x.alerta.plataforma === "nintendo";
+const ehSteam = (x: Pendente): x is Pendente & { alerta: Alerta } => x.alerta.plataforma !== "nintendo";
 
 /** Junta duas listas de alertas sem repetir jogo; a primeira tem preferência (preço mais recente). */
 function unirPorJogo(principal: Alerta[], extra: Alerta[]): Alerta[] {

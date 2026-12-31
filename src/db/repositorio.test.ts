@@ -38,14 +38,14 @@ describe("usuários", () => {
   beforeEach(() => (db = abrirBanco(":memory:")));
 
   it("salvar, atualizar e listar", () => {
-    repo.salvarUsuario(db, { discordId: "1", steamId: "a", nomeSteam: "A" }, agora);
-    repo.salvarUsuario(db, { discordId: "1", steamId: "b", nomeSteam: "B" }, agora);
-    assert.deepEqual(repo.listarUsuarios(db), [{ discordId: "1", steamId: "b", nomeSteam: "B" }]);
+    repo.salvarUsuario(db, { discordId: "1", steamId: "a", nomeSteam: "A", dekuWishlistId: null }, agora);
+    repo.salvarUsuario(db, { discordId: "1", steamId: "b", nomeSteam: "B", dekuWishlistId: null }, agora);
+    assert.deepEqual(repo.listarUsuarios(db), [{ discordId: "1", steamId: "b", nomeSteam: "B", dekuWishlistId: null }]);
   });
 
   it("apagar remove alvos, alertas e wishlist da pessoa, sem tocar nos outros", () => {
-    repo.salvarUsuario(db, { discordId: "1", steamId: "s1", nomeSteam: null }, agora);
-    repo.salvarUsuario(db, { discordId: "2", steamId: "s2", nomeSteam: null }, agora);
+    repo.salvarUsuario(db, { discordId: "1", steamId: "s1", nomeSteam: null, dekuWishlistId: null }, agora);
+    repo.salvarUsuario(db, { discordId: "2", steamId: "s2", nomeSteam: null, dekuWishlistId: null }, agora);
     repo.definirAlvo(db, "discord:1", { appid: 10, nome: "J", alvoCents: 100 }, agora);
     repo.definirAlvo(db, "discord:2", { appid: 10, nome: "J", alvoCents: 100 }, agora);
     repo.salvarWishlist(db, "s1", [{ appid: 10, priority: 0, addedAt: agora }], agora);

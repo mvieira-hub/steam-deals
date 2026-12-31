@@ -21,9 +21,11 @@ Bot que vigia a **wishlist da Steam** e avisa por **DM no Discord** quando uma p
 ## O que ele faz
 
 - 🔔 **Avisa toda promoção** da sua wishlist e a **classifica** pelo menor preço histórico: 🟢 no menor, 🟡 perto, 🔴 acima (já esteve mais barato), ⚪ sem histórico.
+- 🛒 **Compara as lojas que ativam na Steam** (Steam, Nuuvem, GreenManGaming, Fanatical, GameBillet) e avisa onde está **mais barato** — filtrando chave Steam, então nada de key de Epic/Rockstar se passando por Steam.
+- 🎮 **Lista da Nintendo também** (eShop, em reais): o bot acompanha sua **lista de desejos pública no DekuDeals** e avisa as promoções do eShop.
 - 🎯 **Preço-alvo por jogo** ("avise se Lies of P ficar abaixo de R$ 100"), mesmo fora da wishlist.
 - 🎉 **Grandes promoções** (Summer, Winter Sale…): lembrete na véspera, resumo no início e aviso no último dia.
-- 💬 **Comandos na DM** do Discord: `/cadastrar`, `/verificar`, `/alvo`, `/descadastrar`.
+- 💬 **Comandos na DM** do Discord: `/cadastrar`, `/verificar`, `/alvo`, `/nintendo`, `/descadastrar`.
 - 👥 **Multiusuário**: cada pessoa cadastra o próprio perfil e recebe os próprios alertas; os preços são consultados **uma vez só** para todo mundo.
 - 🔁 **Nunca repete** um alerta e **reenvia** o que falhou (fila no SQLite).
 - 🪶 **Leve**: ~35 MB de RAM, **zero dependências de runtime**, roda só com Docker.
@@ -52,11 +54,13 @@ flowchart LR
     SCHED[Agendador<br/>a cada 2h] --> CICLO
     CMD[/comandos na DM/] --> CICLO
     CICLO[Ciclo] --> STEAM[Steam<br/>wishlist + preços]
-    CICLO --> ITAD[IsThereAnyDeal<br/>menor preço histórico]
+    CICLO --> ITAD[IsThereAnyDeal<br/>menor histórico + lojas de chave Steam]
+    CICLO --> DEKU[DekuDeals<br/>lista Nintendo]
     STEAM --> REGRAS{Regras puras<br/>🟢 🟡 🔴 🎯}
     ITAD --> REGRAS
     CAL[Calendário<br/>de promoções] --> REGRAS
     REGRAS -->|vale a pena| FILA[(Fila no SQLite<br/>sem repetição)]
+    DEKU -->|em promoção| FILA
     FILA --> DM[DM no Discord<br/>por usuário]
 ```
 
@@ -71,7 +75,8 @@ src/
 │  └─ alerta.ts          tipos + a interface Notifier (porta de saída)
 ├─ providers/            adaptadores de entrada
 │  ├─ steam/             wishlist, preços e resolução de perfil (sem API key)
-│  └─ itad/              menor preço histórico
+│  ├─ itad/              menor preço histórico + preço atual nas lojas de chave Steam
+│  └─ nintendo/          lista pública do DekuDeals (jogos Nintendo, preço em BRL)
 ├─ jobs/                 o ciclo que orquestra tudo, por usuário
 ├─ db/                   SQLite nativo: migrações e repositório (todo o SQL isolado aqui)
 ├─ discord/              REST, gateway (WebSocket) e comandos de barra
@@ -128,6 +133,8 @@ Com o PC, o bot só roda enquanto ele está ligado. O roteiro **[docs/servidor-2
 | `/verificar` | Verifica agora e responde com o resumo |
 | `/alvo definir jogo valor` | Avisa quando o jogo chegar em `valor` reais ou menos |
 | `/alvo remover jogo` · `/alvo listar` | Gerencia seus preços-alvo |
+| `/nintendo definir lista` | Acompanha sua lista pública do DekuDeals e avisa promoções do eShop |
+| `/nintendo remover` | Para de acompanhar sua lista da Nintendo |
 | `/descadastrar` | Para os alertas e apaga seus dados |
 | `/usuarios` | (dono) lista quem está cadastrado |
 
@@ -155,8 +162,9 @@ Tudo no `.env`. Linha vazia = valor padrão. Valor inválido derruba o bot na pa
 | Variável | Padrão | O que é |
 |---|---|---|
 | `STEAM_ID` | — | Seu SteamID64 (o dono entra como primeiro usuário) |
+| `DEKU_WISHLIST_ID` | — | Lista pública do dono no DekuDeals (jogos Nintendo); vazio = definir com `/nintendo` |
 | `COUNTRY` | `BR` | Região dos preços |
-| `ITAD_API_KEY` | — | Chave do IsThereAnyDeal (sem ela, não há selo 🟢/🟡) |
+| `ITAD_API_KEY` | — | Chave do IsThereAnyDeal (sem ela, não há selo 🟢/🟡 nem comparação de lojas) |
 | `DISCORD_BOT_TOKEN` | — | Token do bot |
 | `DISCORD_USER_ID` | — | O dono: recebe DMs e tem o `/usuarios` |
 | `DISCORD_COMANDOS` | `1` | `0` desliga os comandos (o bot só envia) |
@@ -195,7 +203,7 @@ docker compose run --rm bot sh -c "npm install && npx tsc" # checagem de tipos
 ## Ideias para o futuro
 
 - Canal no **Telegram** / WhatsApp (a interface `Notifier` já está pronta para isso).
-- Lista de desejos da **Nintendo eShop** (preços em reais; histórico via DekuDeals).
+- Histórico de preço **próprio** dos jogos Nintendo (hoje o aviso vem do desconto que o DekuDeals mostra).
 - Regras por usuário (margem e filtros individuais).
 - Aviso no próprio Discord se o bot ficar muito tempo sem rodar.
 

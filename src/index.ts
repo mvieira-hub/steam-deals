@@ -15,6 +15,7 @@ import { log, mensagemDeErro } from "./lib/log.ts";
 import { criarMonitor } from "./lib/monitor.ts";
 import { DiscordDmNotifier } from "./notifiers/discord/discord-dm.ts";
 import { ItadClient } from "./providers/itad/itad-client.ts";
+import { getDekuWishlist } from "./providers/nintendo/dekudeals-client.ts";
 import { getStorePrices, getWishlist, resolverPerfil } from "./providers/steam/steam-client.ts";
 import { iniciarAgendador } from "./scheduler.ts";
 
@@ -30,7 +31,8 @@ const destinoDoDono = repo.destinoDe(config.discordUserId);
 
 // O dono (do .env) é sempre o primeiro usuário; os outros entram pelo /cadastrar.
 if (!repo.buscarUsuario(db, config.discordUserId)) {
-  repo.salvarUsuario(db, { discordId: config.discordUserId, steamId: config.steamId, nomeSteam: null }, new Date());
+  const dekuWishlistId = config.dekuWishlistId || null;
+  repo.salvarUsuario(db, { discordId: config.discordUserId, steamId: config.steamId, nomeSteam: null, dekuWishlistId }, new Date());
   log.info("Dono cadastrado como primeiro usuário.");
 }
 
@@ -63,6 +65,7 @@ const deps: Dependencias = {
   db,
   steam: { getWishlist, getStorePrices },
   itad: config.itadApiKey ? new ItadClient(config.itadApiKey, config.country) : null,
+  nintendo: { getWishlist: getDekuWishlist },
   usuarios: () => repo.listarUsuarios(db),
   notifierPara: (u) => new DiscordDmNotifier(rest, u.discordId),
   country: config.country,
@@ -125,6 +128,11 @@ if (config.discordComandos) {
       buscarPreco: async (appid) => {
         const [p] = await getStorePrices([appid], config.country);
         return p ? { nome: p.name, finalCents: p.finalCents } : null;
+      },
+      nintendo: {
+        salvar: (id, dekuId) => repo.definirDekuWishlist(db, id, dekuId),
+        limpar: (id) => repo.definirDekuWishlist(db, id, null),
+        contar: async (dekuId) => (await getDekuWishlist(dekuId)).length,
       },
       log,
     };

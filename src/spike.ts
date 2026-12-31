@@ -9,7 +9,7 @@ import { montarOfertas } from "./jobs/ofertas.ts";
 import { brl } from "./lib/format.ts";
 import { DiscordRest } from "./discord/rest.ts";
 import { DiscordDmNotifier } from "./notifiers/discord/discord-dm.ts";
-import { ItadClient, type HistoricalLow } from "./providers/itad/itad-client.ts";
+import { ItadClient, type HistoricalLow, type MelhorLoja } from "./providers/itad/itad-client.ts";
 import { getStorePrices, getWishlist, WishlistPrivadaError } from "./providers/steam/steam-client.ts";
 
 // Usados quando a wishlist está privada: Elden Ring, Stardew Valley, Baldur's Gate 3, Hades II, Hollow Knight.
@@ -43,23 +43,24 @@ async function main() {
 
   const precos = await getStorePrices(appids, config.country);
   let menores = new Map<number, HistoricalLow>();
+  let melhores = new Map<number, MelhorLoja>();
   if (config.itadApiKey) {
-    menores = await new ItadClient(config.itadApiKey, config.country).getLows(appids);
+    const itad = new ItadClient(config.itadApiKey, config.country);
+    [menores, melhores] = await Promise.all([itad.getLows(appids), itad.getMelhoresPrecos(appids)]);
   } else {
-    console.warn("⚠️  Sem ITAD_API_KEY: menor preço histórico desligado.\n");
+    console.warn("⚠️  Sem ITAD_API_KEY: menor preço histórico e comparação de lojas desligados.\n");
   }
 
-  const ofertas = montarOfertas(precos, menores, r, alvos);
+  const ofertas = montarOfertas(precos, menores, r, alvos, melhores);
   console.table(
     ofertas
-      .map(({ preco: p, menor, avaliacao }) => ({
-        jogo: p.name.slice(0, 32),
-        preço: brl(p.finalCents),
-        desc: p.discountPct ? `-${p.discountPct}%` : "",
+      .map(({ preco: p, menor, loja, avaliacao }) => ({
+        jogo: p.name.slice(0, 30),
+        "mais barato": loja ? `${brl(loja.precoCents)}${loja.cut ? ` -${loja.cut}%` : ""}` : brl(p.finalCents),
+        loja: loja && loja.nome !== "Steam" ? loja.nome : "Steam",
+        Steam: brl(p.finalCents),
         "menor Steam": brl(menor?.steamLowCents ?? null),
-        "menor outra loja": menor?.anyStoreLowCents != null ? `${brl(menor.anyStoreLowCents)} ${menor.anyStoreName}` : "—",
         reviews: p.reviewPct != null ? `${p.reviewPct}%` : "—",
-        "termina em": p.discountEndsAt?.toLocaleDateString("pt-BR") ?? "",
         selo: SELO_LABEL[avaliacao.selo],
         alvo: alvos.has(p.appid) ? brl(alvos.get(p.appid)!) : "",
         alerta: avaliacao.atingiuAlvo ? "🔔🎯" : avaliacao.alertar ? "🔔" : (avaliacao.barradoPor ?? ""),

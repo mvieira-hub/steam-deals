@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { abrirBanco, type Db } from "../db/database.ts";
-import type { Mensagem } from "../domain/alerta.ts";
+import type { Alerta, Mensagem } from "../domain/alerta.ts";
 import type { EventoSteam } from "../domain/evento.ts";
 import { logMudo } from "../lib/log.ts";
-import type { HistoricalLow } from "../providers/itad/itad-client.ts";
+import type { HistoricalLow, MelhorLoja } from "../providers/itad/itad-client.ts";
 import type { StorePrice } from "../providers/steam/steam-client.ts";
 import { executarCiclo, verificarOfertas, type Dependencias } from "./verificar-ofertas.ts";
+
+/** Nestes cenários os alertas enviados são todos da Steam: lê a lista já como Alerta[]. */
+const comoSteam = (m: Mensagem): Alerta[] => m.alertas as Alerta[];
 
 const FIM = new Date("2026-10-23T17:00:00Z");
 
@@ -34,6 +37,7 @@ function cenario(db: Db) {
   const estado = {
     precos: [preco({ appid: 1 }), preco({ appid: 2, finalCents: 4999, originalCents: 4999, discountPct: 0, discountEndsAt: null })],
     menores: new Map([[1, menor(1499)], [2, menor(2499)]]),
+    melhores: new Map<number, MelhorLoja>(),
     itadFalha: false,
     discordFalha: false,
     enviados: [] as Mensagem[],
@@ -55,8 +59,12 @@ function cenario(db: Db) {
         if (estado.itadFalha) throw new Error("ITAD fora");
         return estado.menores;
       },
+      getMelhoresPrecos: async () => {
+        if (estado.itadFalha) throw new Error("ITAD fora");
+        return estado.melhores;
+      },
     },
-    usuarios: () => [{ discordId: "123", steamId: "765", nomeSteam: "Dono" }],
+    usuarios: () => [{ discordId: "123", steamId: "765", nomeSteam: "Dono", dekuWishlistId: null }],
     notifierPara: () => ({
       enviar: async (mensagem) => {
         if (estado.discordFalha) throw new Error("Discord fora");
@@ -85,7 +93,7 @@ describe("verificarOfertas", () => {
     const r1 = await verificarOfertas(deps);
     assert.equal(r1.alertasNovos, 1);
     assert.equal(r1.enviados, 1);
-    assert.equal(estado.enviados[0]!.alertas[0]!.appid, 1);
+    assert.equal(comoSteam(estado.enviados[0]!)[0]!.appid, 1);
 
     const r2 = await verificarOfertas(deps);
     assert.equal(r2.alertasNovos, 0);
@@ -107,6 +115,67 @@ describe("verificarOfertas", () => {
     await verificarOfertas(deps);
     estado.precos[0] = preco({ appid: 1, discountEndsAt: new Date("2026-12-20T17:00:00Z") });
     assert.equal((await verificarOfertas(deps)).alertasNovos, 1);
+  });
+
+  it("alerta promoção de outra loja (chave Steam) mesmo com a Steam sem desconto", async () => {
+    const { estado, deps } = cenario(db);
+    // appid 2: Steam a R$49,99 sem desconto; Nuuvem (chave Steam) a R$39,99 (-20%).
+    estado.melhores = new Map([[2, { lojaNome: "Nuuvem", precoCents: 3999, cut: 20, url: "https://itad.link/nuuvem-2" }]]);
+    const r = await verificarOfertas(deps);
+    const alertas = estado.enviados.flatMap(comoSteam);
+    const dois = alertas.find((a) => a.appid === 2);
+    assert.ok(dois, "a promoção da Nuuvem gera alerta");
+    assert.equal(dois!.lojaNome, "Nuuvem");
+    assert.equal(dois!.finalCents, 3999);
+    assert.equal(dois!.discountPct, 20);
+    assert.equal(dois!.precoSteamCents, 4999);
+    assert.equal(r.alertasNovos, 2, "jogo 1 (Steam) + jogo 2 (Nuuvem)");
+
+    // Não repete no ciclo seguinte; cai mais na Nuuvem → alerta novo.
+    assert.equal((await verificarOfertas(deps)).alertasNovos, 0);
+    estado.melhores = new Map([[2, { lojaNome: "Nuuvem", precoCents: 2999, cut: 40, url: "https://itad.link/nuuvem-2" }]]);
+    assert.equal((await verificarOfertas(deps)).alertasNovos, 1);
+  });
+
+  it("fica na Steam quando ela é a mais barata, ignorando a outra loja mais cara", async () => {
+    const { estado, deps } = cenario(db);
+    // Steam appid 1 a R$14,99; Nuuvem mais cara (R$19,99) não deve virar a loja do alerta.
+    estado.melhores = new Map([[1, { lojaNome: "Nuuvem", precoCents: 1999, cut: 10, url: "https://itad.link/nuuvem-1" }]]);
+    await verificarOfertas(deps);
+    const um = estado.enviados.flatMap(comoSteam).find((a) => a.appid === 1);
+    assert.equal(um!.lojaNome, "Steam");
+    assert.equal(um!.finalCents, 1499);
+  });
+
+  it("avisa promoções da Nintendo (DekuDeals) em mensagem própria, só os jogos em desconto", async () => {
+    const { estado, deps } = cenario(db);
+    deps.usuarios = () => [{ discordId: "123", steamId: "765", nomeSteam: "Dono", dekuWishlistId: "abc" }];
+    deps.nintendo = {
+      getWishlist: async () => [
+        { slug: "deaths-door", nome: "Death's Door", finalCents: 2039, originalCents: 10195, discountPct: 80, url: "https://dekudeals.com/items/deaths-door" },
+        { slug: "astral-chain", nome: "Astral Chain", finalCents: 32990, originalCents: null, discountPct: 0, url: "https://dekudeals.com/items/astral-chain" },
+      ],
+    };
+    await verificarOfertas(deps);
+
+    const nintendo = estado.enviados.find((m) => m.titulo.includes("Nintendo"));
+    assert.ok(nintendo, "manda uma mensagem só da Nintendo");
+    assert.equal(nintendo!.alertas.length, 1, "só o jogo em promoção");
+    assert.equal(nintendo!.alertas[0]!.nome, "Death's Door");
+
+    // Não repete no ciclo seguinte.
+    const antes = estado.enviados.length;
+    await verificarOfertas(deps);
+    assert.equal(estado.enviados.length, antes);
+  });
+
+  it("falha ao ler a lista Nintendo não derruba o ciclo da Steam", async () => {
+    const { estado, deps } = cenario(db);
+    deps.usuarios = () => [{ discordId: "123", steamId: "765", nomeSteam: "Dono", dekuWishlistId: "abc" }];
+    deps.nintendo = { getWishlist: async () => { throw new Error("DekuDeals fora"); } };
+    const r = await verificarOfertas(deps);
+    assert.equal(r.alertasNovos, 1, "o alerta da Steam (jogo 1) continua");
+    assert.ok(!estado.enviados.some((m) => m.titulo.includes("Nintendo")));
   });
 
   it("Discord fora: guarda o alerta e envia no ciclo seguinte", async () => {
@@ -189,7 +258,7 @@ describe("eventos e resumo", () => {
     assert.equal(r.enviados, 1);
     assert.equal(estado.enviados.length, 1);
     assert.match(estado.enviados[0]!.titulo, /Começou a Winter Sale/);
-    assert.equal(estado.enviados[0]!.alertas[0]!.appid, 1);
+    assert.equal(comoSteam(estado.enviados[0]!)[0]!.appid, 1);
 
     await verificarOfertas(deps);
     assert.equal(estado.enviados.length, 1, "nem o aviso nem a oferta se repetem");
@@ -212,7 +281,7 @@ describe("eventos e resumo", () => {
     const r = await verificarOfertas(deps);
     assert.equal(r.porUsuario.get("123")!.evento, "winter:ultimo_dia");
     assert.match(estado.enviados[1]!.titulo, /Último dia da Winter Sale/);
-    assert.equal(estado.enviados[1]!.alertas[0]!.appid, 1);
+    assert.equal(comoSteam(estado.enviados[1]!)[0]!.appid, 1);
 
     await verificarOfertas(deps);
     assert.equal(estado.enviados.length, 2, "não repete o último dia");
@@ -262,7 +331,7 @@ describe("preço-alvo", () => {
     const r = await verificarOfertas(deps);
     assert.equal(r.porUsuario.get("123")!.jogos, 1, "a wishlist continua com 1 jogo");
     assert.equal(r.enviados, 1);
-    const alerta = estado.enviados[0]!.alertas[0]!;
+    const alerta = comoSteam(estado.enviados[0]!)[0]!;
     assert.equal(alerta.appid, 1);
     assert.equal(alerta.atingiuAlvo, true);
     assert.equal(alerta.alvoCents, 1500);
@@ -272,7 +341,7 @@ describe("preço-alvo", () => {
     const { estado, deps } = cenario(db);
     estado.alvos = new Map([[2, 5000]]);
     const r = await verificarOfertas(deps);
-    assert.ok(estado.enviados[0]!.alertas.some((a) => a.appid === 2 && a.atingiuAlvo));
+    assert.ok(comoSteam(estado.enviados[0]!).some((a) => a.appid === 2 && a.atingiuAlvo));
     assert.equal(r.alertasNovos, 2, "jogo 1 pelo selo 🟢, jogo 2 pelo alvo");
   });
 
@@ -280,7 +349,7 @@ describe("preço-alvo", () => {
     const { estado, deps } = cenario(db);
     estado.alvos = new Map([[2, 3000]]);
     await verificarOfertas(deps);
-    assert.ok(!estado.enviados[0]!.alertas.some((a) => a.appid === 2));
+    assert.ok(!comoSteam(estado.enviados[0]!).some((a) => a.appid === 2));
   });
 });
 
@@ -296,8 +365,8 @@ describe("vários usuários", () => {
     const consultasDePreco: number[][] = [];
     const caixa = new Map<string, Mensagem[]>([["123", []], ["456", []]]);
     deps.usuarios = () => [
-      { discordId: "123", steamId: "765", nomeSteam: "Dono" },
-      { discordId: "456", steamId: "999", nomeSteam: "Amigo" },
+      { discordId: "123", steamId: "765", nomeSteam: "Dono", dekuWishlistId: null },
+      { discordId: "456", steamId: "999", nomeSteam: "Amigo", dekuWishlistId: null },
     ];
     deps.steam.getWishlist = async (steamId) => {
       if (privadas.has(steamId)) throw new Error("wishlist privada");
@@ -316,8 +385,8 @@ describe("vários usuários", () => {
     const r = await verificarOfertas(deps);
     assert.equal(r.usuarios, 2);
     assert.deepEqual(consultasDePreco, [[1, 2]], "jogos de todos numa consulta");
-    assert.equal(caixa.get("123")![0]!.alertas[0]!.appid, 1);
-    assert.equal(caixa.get("456")![0]!.alertas[0]!.appid, 1);
+    assert.equal(comoSteam(caixa.get("123")![0]!)[0]!.appid, 1);
+    assert.equal(comoSteam(caixa.get("456")![0]!)[0]!.appid, 1);
     assert.equal(r.porUsuario.get("456")!.jogos, 2);
   });
 
@@ -342,8 +411,8 @@ describe("vários usuários", () => {
     const { estado, deps, caixa } = doisUsuarios();
     deps.alvos = (destino) => (destino === "discord:456" ? new Map([[2, 5000]]) : new Map());
     await verificarOfertas(deps);
-    assert.ok(caixa.get("456")![0]!.alertas.some((a) => a.appid === 2 && a.atingiuAlvo));
-    assert.ok(!caixa.get("123")![0]!.alertas.some((a) => a.appid === 2));
+    assert.ok(comoSteam(caixa.get("456")![0]!).some((a) => a.appid === 2 && a.atingiuAlvo));
+    assert.ok(!comoSteam(caixa.get("123")![0]!).some((a) => a.appid === 2));
     void estado;
   });
 

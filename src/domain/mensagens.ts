@@ -1,6 +1,6 @@
 // Monta as mensagens (texto e formato), independente do canal. Puro.
 
-import type { Alerta, Mensagem } from "./alerta.ts";
+import type { Alerta, AlertaNintendo, Mensagem } from "./alerta.ts";
 import type { EventoSteam, FaseEvento } from "./evento.ts";
 
 const dataCurta = (d: Date) =>
@@ -13,6 +13,16 @@ export function mensagemOfertas(alertas: Alerta[], resumoAcimaDe: number): Mensa
   const n = alertas.length;
   return {
     titulo: n === 1 ? "🎮 1 oferta na sua wishlist" : `🎮 ${n} ofertas na sua wishlist`,
+    alertas,
+    formato: n > resumoAcimaDe ? "lista" : "cards",
+  };
+}
+
+/** Ofertas de jogos Nintendo (eShop via DekuDeals), em mensagem própria. */
+export function mensagemNintendo(alertas: AlertaNintendo[], resumoAcimaDe: number): Mensagem {
+  const n = alertas.length;
+  return {
+    titulo: n === 1 ? "🎮 1 oferta na sua lista da Nintendo" : `🎮 ${n} ofertas na sua lista da Nintendo`,
     alertas,
     formato: n > resumoAcimaDe ? "lista" : "cards",
   };
