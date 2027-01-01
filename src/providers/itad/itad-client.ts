@@ -4,8 +4,8 @@
 const API = "https://api.isthereanydeal.com";
 const SHOP_STEAM = 61;
 const SHOP_GMG = 36;
-/** Lojas (fora a Steam) que vendem chave de ativação na Steam, por id do ITAD. */
-const LOJAS_CHAVE_STEAM: Record<number, string> = { 50: "Nuuvem", 36: "GreenManGaming", 6: "Fanatical", 20: "GameBillet" };
+/** Lojas (fora a Steam) que vendem chave de ativação na Steam, por id do ITAD. Só Nuuvem e GMG, por escolha. */
+const LOJAS_CHAVE_STEAM: Record<number, string> = { 50: "Nuuvem", 36: "GreenManGaming" };
 
 export interface HistoricalLow {
   /** Menor preço já registrado na própria Steam, na região pedida. */
@@ -26,8 +26,8 @@ export interface MelhorLoja {
 
 /**
  * Só vale como "ativa na Steam" quando o ITAD marca o DRM como Steam. A loja Steam vem sem DRM
- * (implícito). Nuuvem/Fanatical/GameBillet vendem quase só chave Steam, então DRM vazio conta como
- * Steam; a GreenManGaming também vende Epic/Rockstar, então dela só aceito com DRM "Steam" explícito.
+ * (implícito). A Nuuvem vende quase só chave Steam, então DRM vazio conta como Steam; a
+ * GreenManGaming também vende Epic/Rockstar, então dela só aceito com DRM "Steam" explícito.
  */
 function ativaNaSteam(d: ItadDeal): boolean {
   if (d.drm?.some((x) => x.name === "Steam")) return true;

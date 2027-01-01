@@ -21,7 +21,7 @@ Bot que vigia a **wishlist da Steam** e avisa por **DM no Discord** quando uma p
 ## O que ele faz
 
 - 🔔 **Avisa toda promoção** da sua wishlist e a **classifica** pelo menor preço histórico: 🟢 no menor, 🟡 perto, 🔴 acima (já esteve mais barato), ⚪ sem histórico.
-- 🛒 **Compara as lojas que ativam na Steam** (Steam, Nuuvem, GreenManGaming, Fanatical, GameBillet) e avisa onde está **mais barato** — filtrando chave Steam, então nada de key de Epic/Rockstar se passando por Steam.
+- 🛒 **Compara as lojas que ativam na Steam** (Steam, Nuuvem, GreenManGaming) e avisa onde está **mais barato** — filtrando chave Steam, então nada de key de Epic/Rockstar se passando por Steam.
 - 🎮 **Lista da Nintendo também** (eShop, em reais): o bot acompanha sua **lista de desejos pública no DekuDeals** e avisa as promoções do eShop.
 - 🎯 **Preço-alvo por jogo** ("avise se Lies of P ficar abaixo de R$ 100"), mesmo fora da wishlist.
 - 🎉 **Grandes promoções** (Summer, Winter Sale…): lembrete na véspera, resumo no início e aviso no último dia.
